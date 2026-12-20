@@ -27,7 +27,62 @@ export default defineConfig(() => {
           }
         },
       },
+      // Prevents unused >20 MB ONNX Runtime WASM fallbacks from being written to dist/.
+      // @huggingface/transformers automatically loads the runtime WASM from jsDelivr CDN.
+      {
+        name: 'strip-oversized-onnx-wasm',
+        apply: 'build',
+        generateBundle(_options, bundle): void {
+          const MAX_BYTES = 20 * 1024 * 1024;
+          for (const [fileName, chunk] of Object.entries(bundle)) {
+            if (
+              chunk.type === 'asset' &&
+              /ort-wasm.*\.wasm$/i.test(fileName) &&
+              typeof chunk.source !== 'string' &&
+              chunk.source.byteLength > MAX_BYTES
+            ) {
+              delete bundle[fileName];
+            }
+          }
+        },
+      },
     ],
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string): string | undefined {
+            if (!id.includes('node_modules')) {
+              return undefined;
+            }
+            if (
+              id.includes('node_modules/@huggingface/transformers') ||
+              id.includes('node_modules/onnxruntime-web') ||
+              id.includes('node_modules/onnxruntime-common')
+            ) {
+              return 'transformers-vendor';
+            }
+            if (
+              id.includes('node_modules/motion') ||
+              id.includes('node_modules/framer-motion')
+            ) {
+              return 'motion-vendor';
+            }
+            if (id.includes('node_modules/lucide-react')) {
+              return 'icons-vendor';
+            }
+            if (
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/scheduler/')
+            ) {
+              return 'react-vendor';
+            }
+            return 'vendor';
+          },
+        },
+      },
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

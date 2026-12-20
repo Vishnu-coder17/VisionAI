@@ -1,0 +1,6 @@
+{
+  "name": "VisionAI — AI Media Forensics & Chat",
+  "description": "VisionAI — Verify What's Real. Multimodal deepfake detection and conversational media verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

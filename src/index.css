@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Outfit", system-ui, sans-serif;
+    --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: #08080C;
+    color: #F4F4F6;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+    scrollbar-width: thin;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 107, 43, 0.4);
+  }
+}
+
+/* Suno-inspired deep obsidian backdrop layered under the cursor-reactive dot lattice */
+.studio-canvas-bg {
+  background-color: #08080C;
+  background-image:
+    radial-gradient(58% 42% at 18% 0%, rgba(255, 107, 43, 0.08) 0%, transparent 72%),
+    radial-gradient(52% 40% at 88% 4%, rgba(255, 46, 147, 0.075) 0%, transparent 72%),
+    radial-gradient(48% 38% at 52% 100%, rgba(56, 189, 248, 0.055) 0%, transparent 75%);
+}
+
+/* Crisp obsidian glass fill without multi-layer GPU backdrop-blur cost on scrolling cards */
+.studio-glass {
+  background: rgba(15, 15, 23, 0.90);
+}
+
+/* Lightweight frosted chrome strictly for small static composer shell */
+.studio-glass-chrome {
+  background: rgba(14, 14, 21, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* Isolates layout & style recalculation per conversation turn while scrolling */
+.turn-contain {
+  contain: layout style;
+}
+
+/* Signature Suno-inspired warm accent gradient for focal buttons & highlights */
+.suno-gradient {
+  background: linear-gradient(135deg, #FF6B2B 0%, #FF2E93 62%, #3B82F6 100%);
+}
+
+.suno-gradient-warm {
+  background: linear-gradient(135deg, #FF7A18 0%, #FF2E93 100%);
+}
+
+.suno-text-gradient {
+  background: linear-gradient(120deg, #FF9459 0%, #FF479E 54%, #60A5FA 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes subtleSweep {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: rotate(180deg) scale(1.03);
+    opacity: 1;
+  }
+}
+
+.optical-sweep {
+  animation: subtleSweep 14s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .optical-sweep {
+    animation: none !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 14mm;
+  }
+  html,
+  body,
+  .studio-canvas-bg {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+  }
+  .print\:hidden {
+    display: none !important;
+  }
+  .print-only-dossier {
+    display: block !important;
+  }
+}

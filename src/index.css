@@ -58,11 +58,16 @@
   background: rgba(15, 15, 23, 0.90);
 }
 
-/* Lightweight frosted chrome strictly for small static composer shell */
+/* Lightweight frosted-look chrome without GPU backdrop-blur readback cost on scroll */
 .studio-glass-chrome {
-  background: rgba(14, 14, 21, 0.86);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(14, 14, 21, 0.94);
+}
+
+/* GPU-composited scroll surface for smooth 60fps thread scrolling on lightweight laptops */
+.gpu-scroll {
+  transform: translateZ(0);
+  will-change: scroll-position;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Isolates layout & style recalculation per conversation turn while scrolling */

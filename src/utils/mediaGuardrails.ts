@@ -1,6 +1,7 @@
 import type { MediaModality } from '../types/forensics';
 
 export const MAX_GEMINI_IMAGE_DIMENSION = 1024;
+export const MAX_GEMINI_IMAGE_QUALITY = 0.82;
 export const MAX_GEMINI_IMAGE_BYTES = 900 * 1024;
 export const MAX_VIDEO_DURATION_SECONDS = 60;
 export const MAX_AUDIO_DURATION_SECONDS = 120;

@@ -8,33 +8,39 @@ import { formatBytes } from '../utils/forensics';
 
 interface ComposerBarProps {
   stagedFiles: PreparedEvidence[];
-  instructions: string;
   isBusy: boolean;
   isFollowUpMode: boolean;
-  onInstructionsChange: (value: string) => void;
+  resetKey?: number;
   onFilesSelected: (files: File[]) => void;
   onRemoveStagedAt: (index: number) => void;
-  onSubmit: () => void;
+  onSubmit: (instructionsText: string) => void;
 }
 
 /**
  * Sleek, compact unified composer featuring ONLY:
  * 1. "Add your image" (supports 1 file scan OR 2 images for side-by-side compare + drag-and-drop + clipboard paste)
- * 2. "Instructions" (auto-growing single-row input for chat, focus prompts, or text checks)
+ * 2. "Instructions" (self-contained state so keystrokes never re-render parent thread, heatmaps, or panels)
  */
 export const ComposerBar = memo(function ComposerBar({
   stagedFiles,
-  instructions,
   isBusy,
   isFollowUpMode,
-  onInstructionsChange,
+  resetKey = 0,
   onFilesSelected,
   onRemoveStagedAt,
   onSubmit,
 }: ComposerBarProps) {
+  const [instructions, setInstructions] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Clear local draft when parent resets thread / opens history / loads text sample
+  useEffect(() => {
+    if (resetKey > 0) {
+      setInstructions('');
+    }
+  }, [resetKey]);
 
   const canSubmit =
     !isBusy && (stagedFiles.length > 0 || instructions.trim().length > 0);
@@ -49,6 +55,13 @@ export const ComposerBar = memo(function ComposerBar({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 108)}px`;
   }, [instructions]);
+
+  const triggerSubmit = () => {
+    if (!canSubmit) return;
+    const currentText = instructions;
+    setInstructions('');
+    onSubmit(currentText);
+  };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -84,7 +97,7 @@ export const ComposerBar = memo(function ComposerBar({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (canSubmit) onSubmit();
+      triggerSubmit();
     }
   };
 
@@ -199,7 +212,7 @@ export const ComposerBar = memo(function ComposerBar({
         id="forensic-instructions-input"
         rows={1}
         value={instructions}
-        onChange={(e) => onInstructionsChange(e.target.value)}
+        onChange={(e) => setInstructions(e.target.value)}
         onPaste={handlePaste}
         onKeyDown={handleKeyDown}
         placeholder={
@@ -229,7 +242,7 @@ export const ComposerBar = memo(function ComposerBar({
           whileHover={canSubmit ? { scale: 1.06 } : undefined}
           whileTap={canSubmit ? { scale: 0.94 } : undefined}
           transition={{ duration: 0.14 }}
-          onClick={onSubmit}
+          onClick={triggerSubmit}
           aria-label="Run forensic analysis"
           className="inline-flex h-7 w-7 items-center justify-center rounded-lg suno-gradient-warm text-white hover:opacity-95 disabled:bg-zinc-800/90 disabled:bg-none disabled:text-zinc-600 transition-opacity shrink-0 cursor-pointer disabled:cursor-not-allowed"
         >

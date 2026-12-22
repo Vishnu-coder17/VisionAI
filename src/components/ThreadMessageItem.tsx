@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 import {
   AlertCircle,
   Aperture,
@@ -37,6 +37,11 @@ export const ThreadMessageItem = memo(function ThreadMessageItem({
   onUpgradeToDeepfakeScan,
   onRetryErrorTurn,
 }: ThreadMessageItemProps) {
+  const handleSelectFollowUp = useCallback(
+    (question: string) => onFollowUpChip(question, turn.report),
+    [onFollowUpChip, turn.report]
+  );
+
   if (turn.role === 'user') {
     return (
       <motion.div
@@ -138,7 +143,7 @@ export const ThreadMessageItem = memo(function ThreadMessageItem({
             report={turn.report}
             visuals={turn.reportVisuals}
             onPrintReport={onPrintReport}
-            onSelectFollowUp={(question) => onFollowUpChip(question, turn.report)}
+            onSelectFollowUp={handleSelectFollowUp}
           />
         )}
 

@@ -21,15 +21,25 @@ import {
   MAX_UPLOAD_BYTES,
   resolveCanonicalMimeType,
 } from './forensics';
+import {
+  buildForensicCacheKey,
+  clampWorkingCanvasDim,
+  createBoundedCache,
+} from './forensicCache';
 import { runLocalNeuralDetector } from './localNeuralDetector';
 import {
   computeTargetDimensions,
   MAX_GEMINI_IMAGE_DIMENSION,
+  MAX_GEMINI_IMAGE_QUALITY,
   shouldCompressImageForApi,
   validateMediaDuration,
   validateMediaPayloadSize,
 } from './mediaGuardrails';
 import { inspectBinaryMetadata } from './metadataInspector';
+import type {
+  ForensicWorkerRequest,
+  ForensicWorkerResponse,
+} from '../workers/forensicWorker';
 import {
   analyzeRgbaPixels,
   compute2dFftSpectrum,
@@ -151,16 +161,22 @@ function optimizeImageElementForUpload(
   const optCtx = optCanvas.getContext('2d');
   if (!optCtx) return undefined;
   optCtx.drawImage(img, 0, 0, optW, optH);
-  const dataUrl = optCanvas.toDataURL('image/jpeg', 0.84);
+
+  // Prefer compact WebP (0.82 quality) for faster uploads; fall back to JPEG (0.82)
+  const webpUrl = optCanvas.toDataURL('image/webp', MAX_GEMINI_IMAGE_QUALITY);
+  const useWebp = webpUrl.startsWith('data:image/webp');
+  const dataUrl = useWebp
+    ? webpUrl
+    : optCanvas.toDataURL('image/jpeg', MAX_GEMINI_IMAGE_QUALITY);
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx === -1) return undefined;
   return {
     data: dataUrl.slice(commaIdx + 1),
-    mimeType: 'image/jpeg',
+    mimeType: useWebp ? 'image/webp' : 'image/jpeg',
   };
 }
 
-async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<{
+interface ImageForensicsBundle {
   pixelMetrics?: PixelForensicMetrics;
   elaMetrics?: ElaMetrics;
   elaPreviewUrl?: string;
@@ -170,7 +186,116 @@ async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<
   noiseprintPreviewUrl?: string;
   compressionCeiling?: CompressionCeilingMetrics;
   smartCrops?: SmartCropPatch[];
-}> {
+}
+
+const imageForensicsCache = createBoundedCache<ImageForensicsBundle>(24);
+
+let sharedForensicWorker: Worker | null = null;
+let workerFailed = false;
+let workerReqSeq = 0;
+const workerPending = new Map<
+  number,
+  {
+    resolve: (res: ForensicWorkerResponse) => void;
+    reject: (err: unknown) => void;
+  }
+>();
+
+function getForensicWorker(): Worker | null {
+  if (workerFailed || typeof Worker === 'undefined') return null;
+  if (sharedForensicWorker) return sharedForensicWorker;
+  try {
+    const worker = new Worker(
+      new URL('../workers/forensicWorker.ts', import.meta.url),
+      { type: 'module' }
+    );
+    worker.onmessage = (event: MessageEvent<ForensicWorkerResponse>) => {
+      const pending = workerPending.get(event.data.id);
+      if (!pending) return;
+      workerPending.delete(event.data.id);
+      if (event.data.error) {
+        pending.reject(new Error(event.data.error));
+      } else {
+        pending.resolve(event.data);
+      }
+    };
+    worker.onerror = () => {
+      workerFailed = true;
+      for (const pending of workerPending.values()) {
+        pending.reject(new Error('Forensic worker unavailable'));
+      }
+      workerPending.clear();
+      worker.terminate();
+      sharedForensicWorker = null;
+    };
+    sharedForensicWorker = worker;
+    return worker;
+  } catch {
+    workerFailed = true;
+    return null;
+  }
+}
+
+async function runPixelForensicsOffThread(
+  sampleRgba: Uint8ClampedArray,
+  sampleWidth: number,
+  sampleHeight: number,
+  naturalWidth: number,
+  naturalHeight: number,
+  elaOrigPixels: Uint8ClampedArray | undefined,
+  elaRecompPixels: Uint8ClampedArray | undefined,
+  elaWidth: number,
+  elaHeight: number
+): Promise<ForensicWorkerResponse | null> {
+  const worker = getForensicWorker();
+  if (!worker) return null;
+
+  const id = ++workerReqSeq;
+  const sampleBuf = sampleRgba.slice().buffer as ArrayBuffer;
+  const elaOrigBuf = elaOrigPixels ? (elaOrigPixels.slice().buffer as ArrayBuffer) : undefined;
+  const elaRecompBuf = elaRecompPixels ? (elaRecompPixels.slice().buffer as ArrayBuffer) : undefined;
+  const transfer: Transferable[] = [sampleBuf];
+  if (elaOrigBuf) transfer.push(elaOrigBuf);
+  if (elaRecompBuf) transfer.push(elaRecompBuf);
+
+  const req: ForensicWorkerRequest = {
+    id,
+    sampleBuffer: sampleBuf,
+    sampleWidth,
+    sampleHeight,
+    naturalWidth,
+    naturalHeight,
+    elaOrigBuffer: elaOrigBuf,
+    elaRecompBuffer: elaRecompBuf,
+    elaWidth,
+    elaHeight,
+  };
+
+  return new Promise<ForensicWorkerResponse | null>((resolve) => {
+    workerPending.set(id, {
+      resolve: (res) => resolve(res),
+      reject: () => resolve(null),
+    });
+    try {
+      worker.postMessage(req, transfer);
+    } catch {
+      workerPending.delete(id);
+      resolve(null);
+    }
+  });
+}
+
+async function inspectImageForensicsFromElement(
+  img: HTMLImageElement,
+  cacheKey?: string
+): Promise<ImageForensicsBundle> {
+  if (cacheKey) {
+    const cached = imageForensicsCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
   try {
     let pixelMetrics: PixelForensicMetrics | undefined;
     let elaMetrics: ElaMetrics | undefined;
@@ -182,50 +307,38 @@ async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<
     let compressionCeiling: CompressionCeilingMetrics | undefined;
     let smartCrops: SmartCropPatch[] | undefined;
 
-    // 1. Pixel-level signal + 2D FFT Spectrum (96x96) + Noiseprint residual (320px max)
-    const maxDim = 320;
-    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-    const w = Math.max(16, Math.round(img.naturalWidth * scale));
-    const h = Math.max(16, Math.round(img.naturalHeight * scale));
+    // 1. Sample working canvas (clamped well within 800px ceiling) for signal/FFT/noiseprint
+    const { width: w, height: h } = clampWorkingCanvasDim(
+      img.naturalWidth,
+      img.naturalHeight,
+      320
+    );
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     let sampleRgba: Uint8ClampedArray | undefined;
-
     if (ctx) {
       ctx.drawImage(img, 0, 0, w, h);
       sampleRgba = ctx.getImageData(0, 0, w, h).data;
-      pixelMetrics = analyzeRgbaPixels(sampleRgba, w, h);
-
-      const fft = compute2dFftSpectrum(sampleRgba, w, h, 96);
-      frequencyMetrics = fft.metrics;
-      fftPreviewUrl = rgbaToCompactDataUrl(fft.fftRgba, fft.size, fft.size);
-
-      const noise = computeNoiseprintRgba(sampleRgba, w, h, 14);
-      noiseprintMetrics = noise.metrics;
-      noiseprintPreviewUrl = rgbaToCompactDataUrl(noise.noiseRgba, w, h);
     }
 
-    // 2. Error Level Analysis (ELA) Heatmap + Compression Ceiling
-    let elaHeatmapBuf: Uint8ClampedArray | undefined;
+    // 2. ELA working canvas (clamped well within 800px ceiling)
     let ew = 0;
     let eh = 0;
+    let elaOrigPixels: Uint8ClampedArray | undefined;
+    let elaRecompPixels: Uint8ClampedArray | undefined;
     try {
-      const elaMax = 480;
-      const elaScale = Math.min(
-        1,
-        elaMax / Math.max(img.naturalWidth, img.naturalHeight)
-      );
-      ew = Math.max(32, Math.round(img.naturalWidth * elaScale));
-      eh = Math.max(32, Math.round(img.naturalHeight * elaScale));
+      const elaDim = clampWorkingCanvasDim(img.naturalWidth, img.naturalHeight, 480);
+      ew = Math.max(32, elaDim.width);
+      eh = Math.max(32, elaDim.height);
       const origCanvas = document.createElement('canvas');
       origCanvas.width = ew;
       origCanvas.height = eh;
       const origCtx = origCanvas.getContext('2d');
       if (origCtx) {
         origCtx.drawImage(img, 0, 0, ew, eh);
-        const origPixels = origCtx.getImageData(0, 0, ew, eh).data;
+        elaOrigPixels = origCtx.getImageData(0, 0, ew, eh).data;
 
         const recompDataUrl = origCanvas.toDataURL('image/jpeg', 0.9);
         const recompImg = await loadImageElement(recompDataUrl);
@@ -235,37 +348,93 @@ async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<
         const recompCtx = recompCanvas.getContext('2d');
         if (recompCtx) {
           recompCtx.drawImage(recompImg, 0, 0, ew, eh);
-          const recompPixels = recompCtx.getImageData(0, 0, ew, eh).data;
-          const ela = computeElaHeatmapRgba(origPixels, recompPixels, 18);
-          elaMetrics = ela.metrics;
-          elaHeatmapBuf = ela.heatmapRgba;
-          elaPreviewUrl = rgbaToCompactDataUrl(ela.heatmapRgba, ew, eh);
+          elaRecompPixels = recompCtx.getImageData(0, 0, ew, eh).data;
         }
       }
     } catch {
       // Non-fatal ELA fallback
     }
 
+    let regions: Array<Omit<SmartCropPatch, 'dataUrl'>> = [];
+
     if (sampleRgba) {
-      compressionCeiling = estimateCompressionCeiling(
+      // Prefer Web Worker so heavy pixel/FFT/ELA math never blocks the UI thread
+      const workerResult = await runPixelForensicsOffThread(
         sampleRgba,
         w,
         h,
-        elaMetrics?.meanError
-      );
-    }
-
-    // 3. Extract 1:1 native-resolution Smart ROI Crops (up to 3 concise crops)
-    try {
-      const regions = selectSmartCropRegions(
         img.naturalWidth,
         img.naturalHeight,
-        elaHeatmapBuf,
+        elaOrigPixels,
+        elaRecompPixels,
         ew,
-        eh,
-        360
+        eh
       );
-      if (sampleRgba) {
+
+      if (workerResult) {
+        pixelMetrics = workerResult.pixelMetrics;
+        frequencyMetrics = workerResult.frequencyMetrics;
+        noiseprintMetrics = workerResult.noiseprintMetrics;
+        elaMetrics = workerResult.elaMetrics;
+        compressionCeiling = workerResult.compressionCeiling;
+        regions = workerResult.regions;
+
+        if (workerResult.fftBuffer && workerResult.fftSize) {
+          fftPreviewUrl = rgbaToCompactDataUrl(
+            new Uint8ClampedArray(workerResult.fftBuffer),
+            workerResult.fftSize,
+            workerResult.fftSize
+          );
+        }
+        if (workerResult.noiseBuffer && workerResult.noiseWidth && workerResult.noiseHeight) {
+          noiseprintPreviewUrl = rgbaToCompactDataUrl(
+            new Uint8ClampedArray(workerResult.noiseBuffer),
+            workerResult.noiseWidth,
+            workerResult.noiseHeight
+          );
+        }
+        if (workerResult.elaBuffer && workerResult.elaWidth && workerResult.elaHeight) {
+          elaPreviewUrl = rgbaToCompactDataUrl(
+            new Uint8ClampedArray(workerResult.elaBuffer),
+            workerResult.elaWidth,
+            workerResult.elaHeight
+          );
+        }
+      } else {
+        // Main-thread fallback when Web Workers are unavailable
+        pixelMetrics = analyzeRgbaPixels(sampleRgba, w, h);
+
+        const fft = compute2dFftSpectrum(sampleRgba, w, h, 96);
+        frequencyMetrics = fft.metrics;
+        fftPreviewUrl = rgbaToCompactDataUrl(fft.fftRgba, fft.size, fft.size);
+
+        const noise = computeNoiseprintRgba(sampleRgba, w, h, 14);
+        noiseprintMetrics = noise.metrics;
+        noiseprintPreviewUrl = rgbaToCompactDataUrl(noise.noiseRgba, w, h);
+
+        let elaHeatmapBuf: Uint8ClampedArray | undefined;
+        if (elaOrigPixels && elaRecompPixels) {
+          const ela = computeElaHeatmapRgba(elaOrigPixels, elaRecompPixels, 18);
+          elaMetrics = ela.metrics;
+          elaHeatmapBuf = ela.heatmapRgba;
+          elaPreviewUrl = rgbaToCompactDataUrl(ela.heatmapRgba, ew, eh);
+        }
+
+        compressionCeiling = estimateCompressionCeiling(
+          sampleRgba,
+          w,
+          h,
+          elaMetrics?.meanError
+        );
+
+        regions = selectSmartCropRegions(
+          img.naturalWidth,
+          img.naturalHeight,
+          elaHeatmapBuf,
+          ew,
+          eh,
+          360
+        );
         const skinCrop = detectSkinFocusCrop(
           sampleRgba,
           w,
@@ -285,6 +454,10 @@ async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<
           }
         }
       }
+    }
+
+    // 3. Extract 1:1 native-resolution Smart ROI Crops (up to 3 concise crops)
+    try {
       if (regions.length > 0) {
         const extracted: SmartCropPatch[] = [];
         for (const r of regions.slice(0, 3)) {
@@ -318,7 +491,7 @@ async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<
       // Non-fatal smart crop fallback
     }
 
-    return {
+    const bundle: ImageForensicsBundle = {
       pixelMetrics,
       elaMetrics,
       elaPreviewUrl,
@@ -329,6 +502,12 @@ async function inspectImageForensicsFromElement(img: HTMLImageElement): Promise<
       compressionCeiling,
       smartCrops,
     };
+
+    if (cacheKey) {
+      imageForensicsCache.set(cacheKey, bundle);
+    }
+
+    return bundle;
   } catch {
     return {};
   }
@@ -642,9 +821,10 @@ export async function prepareFileEvidence(file: File): Promise<PreparedEvidence>
 
   if (modality === 'image' && imgElement) {
     const decodedImg = imgElement;
+    const cacheKey = buildForensicCacheKey(sha256Prefix, file.size, file.name);
     evidence.computeSignals = async () => {
       const [inspected, neuralPred] = await Promise.all([
-        inspectImageForensicsFromElement(decodedImg),
+        inspectImageForensicsFromElement(decodedImg, cacheKey),
         runLocalNeuralDetector(previewUrl),
       ]);
       evidence.telemetry.pixelMetrics = inspected.pixelMetrics;

@@ -271,7 +271,7 @@ export default function App() {
   const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState(true);
 
   const [stagedFiles, setStagedFiles] = useState<PreparedEvidence[]>([]);
-  const [instructions, setInstructions] = useState('');
+  const [composerResetKey, setComposerResetKey] = useState(0);
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [activeEvidenceContext, setActiveEvidenceContext] =
     useState<PreparedEvidence | null>(null);
@@ -398,7 +398,7 @@ export default function App() {
       let prepared: PreparedEvidence;
       if (sample.modality === 'text' && sample.textContent) {
         prepared = prepareTextEvidence(sample.textContent, sample.fileName);
-        setInstructions('');
+        setComposerResetKey((k) => k + 1);
       } else if (sample.assetUrl) {
         prepared = await prepareAssetUrlEvidence(
           sample.assetUrl,
@@ -432,7 +432,7 @@ export default function App() {
   const handleNewThread = useCallback(() => {
     setRetryAction(null);
     setStagedFiles([]);
-    setInstructions('');
+    setComposerResetKey((k) => k + 1);
     setTurns([]);
     setActiveEvidenceContext(null);
     setActiveReportContext(null);
@@ -467,7 +467,7 @@ export default function App() {
     setActiveReportContext(report);
     setActiveEvidenceContext(null);
     setStagedFiles([]);
-    setInstructions('');
+    setComposerResetKey((k) => k + 1);
     setActiveTab('analyze');
   }, []);
 
@@ -1030,12 +1030,12 @@ export default function App() {
     if (retryAction) void retryAction.run();
   }, [retryAction]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (rawInstructions: string) => {
     if (isBusy) return;
     setStagingError(null);
     setRetryAction(null);
 
-    const trimmedInstructions = instructions.trim();
+    const trimmedInstructions = rawInstructions.trim();
 
     if (stagedFiles.length === 0 && !trimmedInstructions) {
       setStagingError('Add an image or type a message to start.');
@@ -1075,7 +1075,6 @@ export default function App() {
 
       setTurns((prev) => [...prev, userTurn]);
       setStagedFiles([]);
-      setInstructions('');
       await executeCompare(imgA, imgB, trimmedInstructions, comparePreviews);
       return;
     }
@@ -1088,7 +1087,6 @@ export default function App() {
       classifyMediaSubmissionIntent(trimmedInstructions) === 'visual_chat'
     ) {
       setStagedFiles([]);
-      setInstructions('');
       await sendStreamingChatTurn(trimmedInstructions, undefined, stagedEvidence);
       return;
     }
@@ -1104,7 +1102,6 @@ export default function App() {
           instructions: trimmedInstructions,
         };
         setTurns((prev) => [...prev, userTurn]);
-        setInstructions('');
         await fetchAndScanRemoteUrl(
           urlCandidate.url,
           urlCandidate.remainingInstructions
@@ -1123,7 +1120,6 @@ export default function App() {
 
     // 3. Unified Streaming Conversational Chat Mode (or streaming follow-up on scanned media)
     if (!stagedEvidence && !shouldRunTextScan) {
-      setInstructions('');
       await sendStreamingChatTurn(trimmedInstructions);
       return;
     }
@@ -1160,7 +1156,6 @@ export default function App() {
 
     setTurns((prev) => [...prev, userTurn]);
     setStagedFiles([]);
-    setInstructions('');
     await executeSingleScan(targetEvidence, customInstructions);
   };
 
@@ -1201,7 +1196,7 @@ export default function App() {
 
         <div className="relative z-10 flex min-w-0 min-h-0 flex-1 flex-col">
           {/* Clean Single-Row Top Bar with Full-Screen Sidebar Toggle */}
-          <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#08080C]/92 px-4 py-2.5 backdrop-blur-sm sm:px-6">
+          <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#08080C]/96 px-4 py-2.5 sm:px-6">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -1346,10 +1341,9 @@ export default function App() {
                       >
                         <ComposerBar
                           stagedFiles={stagedFiles}
-                          instructions={instructions}
                           isBusy={isBusy}
                           isFollowUpMode={false}
-                          onInstructionsChange={setInstructions}
+                          resetKey={composerResetKey}
                           onFilesSelected={handleFilesSelected}
                           onRemoveStagedAt={handleRemoveStagedAt}
                           onSubmit={handleSubmit}
@@ -1397,7 +1391,7 @@ export default function App() {
                     <>
                       <div
                         ref={threadScrollRef}
-                        className="flex-1 overflow-y-auto overscroll-contain"
+                        className="gpu-scroll flex-1 overflow-y-auto overscroll-contain"
                       >
                         <div className="mx-auto w-full max-w-3xl space-y-7 px-4 py-7 sm:px-6">
                         {turns.map((turn) => (
@@ -1436,7 +1430,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="shrink-0 z-10 border-t border-white/[0.06] bg-[#08080C]/92 px-4 py-2 backdrop-blur-sm sm:py-2.5">
+                      <div className="shrink-0 z-10 border-t border-white/[0.06] bg-[#08080C]/96 px-4 py-2 sm:py-2.5">
                         <div className="mx-auto max-w-2xl">
                           {stagingError && (
                             <div
@@ -1448,10 +1442,9 @@ export default function App() {
                           )}
                           <ComposerBar
                             stagedFiles={stagedFiles}
-                            instructions={instructions}
                             isBusy={isBusy}
                             isFollowUpMode={Boolean(activeReportContext)}
-                            onInstructionsChange={setInstructions}
+                            resetKey={composerResetKey}
                             onFilesSelected={handleFilesSelected}
                             onRemoveStagedAt={handleRemoveStagedAt}
                             onSubmit={handleSubmit}

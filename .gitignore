@@ -8,3 +8,5 @@ coverage/
 !.env.example
 .wrangler/
 .playwright-cli/
+bun.lock
+bun.lockb

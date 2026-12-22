@@ -2,11 +2,11 @@
  * Cloudflare Worker entry point for VisionAI with Static Assets.
  * - Handles /api/analyze (plus /api/health, /api/compare, /api/chat, /api/chat/stream,
  *   /api/followup, /api/followup/stream, and /api/fetch-url) using env.GEMINI_API_KEY
- *   and the Gemini REST API (gemini-2.5-flash).
+ *   and the Gemini REST API (gemini-3.5-flash-lite).
  * - Serves all other routes via env.ASSETS.fetch(request).
  */
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_UPLOAD_BYTES = 18 * 1024 * 1024;
 const MAX_FETCH_BYTES = 15 * 1024 * 1024;

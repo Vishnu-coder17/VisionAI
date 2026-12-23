@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
-import { ArrowUp, Columns2, FileText, ImagePlus, X } from 'lucide-react';
+import { ArrowUp, Camera, Columns2, FileText, ImagePlus, Layers, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { PreparedEvidence } from '../utils/mediaClient';
 import { extractClipboardImageFiles } from '../utils/mediaClient';
@@ -14,6 +14,7 @@ interface ComposerBarProps {
   onFilesSelected: (files: File[]) => void;
   onRemoveStagedAt: (index: number) => void;
   onSubmit: (instructionsText: string) => void;
+  onOpenCamera?: () => void;
 }
 
 /**
@@ -29,6 +30,7 @@ export const ComposerBar = memo(function ComposerBar({
   onFilesSelected,
   onRemoveStagedAt,
   onSubmit,
+  onOpenCamera,
 }: ComposerBarProps) {
   const [instructions, setInstructions] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -144,6 +146,12 @@ export const ComposerBar = memo(function ComposerBar({
                 <span>Side-by-Side Image Compare Ready</span>
               </div>
             )}
+            {stagedFiles.length >= 3 && (
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
+                <Layers className="h-3 w-3" aria-hidden="true" />
+                <span>Batch Scan Ready — {stagedFiles.length} files</span>
+              </div>
+            )}
             <div
               className={`grid gap-1.5 ${
                 stagedFiles.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
@@ -226,15 +234,32 @@ export const ComposerBar = memo(function ComposerBar({
       />
 
       <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5">
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.97 }}
-          onClick={() => fileInputRef.current?.click()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2.5 py-1 text-[11.5px] font-medium text-zinc-200 hover:border-[#FF6B2B]/55 hover:bg-white/[0.06] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <ImagePlus className="h-3.5 w-3.5 text-[#FF8A4C] shrink-0" aria-hidden="true" />
-          <span>{showAddSecondImage ? 'Add 2nd image to compare' : 'Add your image'}</span>
-        </motion.button>
+        <div className="flex items-center gap-1.5">
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.97 }}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2.5 py-1 text-[11.5px] font-medium text-zinc-200 hover:border-[#FF6B2B]/55 hover:bg-white/[0.06] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ImagePlus className="h-3.5 w-3.5 text-[#FF8A4C] shrink-0" aria-hidden="true" />
+            <span>{showAddSecondImage ? 'Add 2nd image to compare' : 'Add your image'}</span>
+          </motion.button>
+
+          {onOpenCamera && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={onOpenCamera}
+              aria-label="Capture photo with camera"
+              title="Live camera capture"
+              data-testid="open-camera-btn"
+              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2 py-1 text-[11.5px] font-medium text-zinc-300 hover:border-sky-400/55 hover:bg-white/[0.06] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Camera className="h-3.5 w-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Camera</span>
+            </motion.button>
+          )}
+        </div>
 
         <motion.button
           type="button"

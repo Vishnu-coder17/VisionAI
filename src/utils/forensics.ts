@@ -310,6 +310,77 @@ export function fuseEnsembleScores(
   };
 }
 
+export type SupportedLanguageCode = 'en' | 'hi' | 'ta' | 'es';
+
+export const SUPPORTED_LANGUAGES: ReadonlyArray<{
+  code: SupportedLanguageCode;
+  label: string;
+  promptName: string;
+}> = [
+  { code: 'en', label: 'English', promptName: 'English' },
+  { code: 'hi', label: 'हिन्दी', promptName: 'Hindi' },
+  { code: 'ta', label: 'தமிழ்', promptName: 'Tamil' },
+  { code: 'es', label: 'Español', promptName: 'Spanish' },
+];
+
+export function normalizeResponseLanguage(input: unknown): SupportedLanguageCode {
+  const raw = String(input || '').trim().toLowerCase();
+  if (raw === 'hi' || raw === 'ta' || raw === 'es') return raw;
+  return 'en';
+}
+
+export function isValidSha256Hex(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+/**
+ * Deterministic accuracy boost based on verifiable cryptographic/metadata provenance.
+ * - Explicit AI generator signatures (Midjourney, SynthID, Imagen, DALL-E, Firefly, ComfyUI)
+ *   or C2PA AI-trained declarations raise the floor without falsely flagging normal camera edits.
+ * - Heavy recompression alone never triggers an artificial boost.
+ */
+export function calibrateProvenanceBoost(
+  baseScore: number,
+  provenance?: {
+    aiGeneratorSignatures?: string[];
+    c2paTool?: string;
+    hasC2pa?: boolean;
+  }
+): { score: number; appliedNote?: string } {
+  const clamped = Math.max(0, Math.min(100, Math.round(baseScore)));
+  if (!provenance) return { score: clamped };
+
+  const sigs = Array.isArray(provenance.aiGeneratorSignatures)
+    ? provenance.aiGeneratorSignatures.filter(Boolean)
+    : [];
+  const toolLower = String(provenance.c2paTool || '').toLowerCase();
+  const c2paAiTool =
+    Boolean(provenance.hasC2pa) &&
+    /(firefly|imagen|synthid|dall-e|midjourney|stable diffusion|sora|veo|runway|flux|ideogram|trainedalgorithmicmedia|ai)/i.test(
+      toolLower
+    );
+
+  if (sigs.length > 0) {
+    const floor = Math.max(clamped, 86);
+    const boosted = Math.min(98, Math.max(floor, clamped + 8));
+    return {
+      score: boosted,
+      appliedNote: `Verified AI generator signature detected (${sigs.slice(0, 2).join(', ')}).`,
+    };
+  }
+
+  if (c2paAiTool) {
+    const floor = Math.max(clamped, 80);
+    const boosted = Math.min(96, Math.max(floor, clamped + 6));
+    return {
+      score: boosted,
+      appliedNote: `Content Credentials (C2PA) reference an AI generation tool (${provenance.c2paTool}).`,
+    };
+  }
+
+  return { score: clamped };
+}
+
 const VALID_SEVERITIES = new Set<ArtifactSeverity>(['low', 'medium', 'high']);
 
 const VALID_INTENT_CATEGORIES = new Set<IntentCategory>([
@@ -336,6 +407,11 @@ export function validateGeminiAnalysisResponse(
     debateSummary?: string;
     compressionWarning?: string;
     modelUsed?: string;
+    provenance?: {
+      aiGeneratorSignatures?: string[];
+      c2paTool?: string;
+      hasC2pa?: boolean;
+    };
   }
 ): ForensicAnalysisResult {
   if (!rawPrimary || typeof rawPrimary !== 'object') {
@@ -364,12 +440,14 @@ export function validateGeminiAnalysisResponse(
     }
   }
 
-  const { fusedScore, layers } = fuseEnsembleScores(
+  const { fusedScore: rawFusedScore, layers } = fuseEnsembleScores(
     options?.localSignalScore ?? null,
     primaryScore,
     adversarialScore,
     options?.localNeuralScore ?? null
   );
+  const calibrated = calibrateProvenanceBoost(rawFusedScore, options?.provenance);
+  const fusedScore = calibrated.score;
 
   const band = deriveVerdictBand(fusedScore);
 
@@ -419,6 +497,9 @@ export function validateGeminiAnalysisResponse(
         .map((clue) => String(clue || '').trim())
         .filter(Boolean)
     : [];
+  if (calibrated.appliedNote && !metadataAndProvenanceClues.includes(calibrated.appliedNote)) {
+    metadataAndProvenanceClues.unshift(calibrated.appliedNote);
+  }
 
   const rawIntent =
     data.intentAnalysis && typeof data.intentAnalysis === 'object'

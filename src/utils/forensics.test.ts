@@ -305,3 +305,40 @@ test('computeTypewriterStep advances smoothly and scales speed proportionally on
   assert.ok(burstAdvance < 250);
 });
 
+test('calibrateProvenanceBoost elevates score for verified AI signatures without touching ordinary photos', async () => {
+  const { calibrateProvenanceBoost } = await import('./forensics');
+  const normal = calibrateProvenanceBoost(24, {
+    aiGeneratorSignatures: [],
+    hasC2pa: false,
+  });
+  assert.equal(normal.score, 24);
+  assert.equal(normal.appliedNote, undefined);
+
+  const midjourney = calibrateProvenanceBoost(60, {
+    aiGeneratorSignatures: ['Midjourney v6'],
+    hasC2pa: false,
+  });
+  assert.ok(midjourney.score >= 86);
+  assert.match(midjourney.appliedNote || '', /Midjourney/);
+
+  const c2paFirefly = calibrateProvenanceBoost(55, {
+    hasC2pa: true,
+    c2paTool: 'Adobe Firefly Generative Fill',
+  });
+  assert.ok(c2paFirefly.score >= 80);
+  assert.match(c2paFirefly.appliedNote || '', /C2PA/);
+});
+
+test('normalizeResponseLanguage and isValidSha256Hex enforce strict allow-lists', async () => {
+  const { isValidSha256Hex, normalizeResponseLanguage } = await import('./forensics');
+  assert.equal(normalizeResponseLanguage('hi'), 'hi');
+  assert.equal(normalizeResponseLanguage('TA'), 'ta');
+  assert.equal(normalizeResponseLanguage('es'), 'es');
+  assert.equal(normalizeResponseLanguage('fr'), 'en');
+  assert.equal(normalizeResponseLanguage(''), 'en');
+
+  assert.equal(isValidSha256Hex('a'.repeat(64)), true);
+  assert.equal(isValidSha256Hex('A'.repeat(64)), false);
+  assert.equal(isValidSha256Hex('abc123'), false);
+});
+

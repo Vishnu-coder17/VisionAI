@@ -66,7 +66,7 @@ self.onmessage = (event: MessageEvent<ForensicWorkerRequest>) => {
     const sampleRgba = new Uint8ClampedArray(sampleBuffer);
     const pixelMetrics = analyzeRgbaPixels(sampleRgba, sampleWidth, sampleHeight);
 
-    const fft = compute2dFftSpectrum(sampleRgba, sampleWidth, sampleHeight, 96);
+    const fft = compute2dFftSpectrum(sampleRgba, sampleWidth, sampleHeight, 128);
     const noise = computeNoiseprintRgba(sampleRgba, sampleWidth, sampleHeight, 14);
 
     let elaMetrics: ElaMetrics | undefined;

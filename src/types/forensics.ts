@@ -181,6 +181,7 @@ export interface LocalEvidenceTelemetry {
   mimeType: string;
   modality: MediaModality;
   fileSizeBytes: number;
+  sha256?: string;
   sha256Prefix?: string;
   dimensions?: { width: number; height: number };
   durationSeconds?: number;
@@ -224,6 +225,7 @@ export interface ForensicAnalysisResult {
   layers: EnsembleLayerBreakdown;
   modelUsed: string;
   analyzedAt: string;
+  cacheHit?: boolean;
 }
 
 export interface ForensicReport {

@@ -7,6 +7,8 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, MediaResolution, ThinkingLevel, Type } from '@google/genai';
 import {
   MAX_UPLOAD_BYTES,
+  isValidSha256Hex,
+  normalizeResponseLanguage,
   validateComparisonResponse,
   validateGeminiAnalysisResponse,
 } from './src/utils/forensics.ts';
@@ -96,6 +98,13 @@ interface AnalyzeRequestBody {
   noiseprintDataUrl?: string;
   fftDataUrl?: string;
   smartCrops?: Array<{ label: string; dataUrl: string }>;
+  sha256?: string;
+  language?: string;
+  provenance?: {
+    aiGeneratorSignatures?: string[];
+    c2paTool?: string;
+    hasC2pa?: boolean;
+  };
   videoKeyframes?: Array<{ timestampSeconds: number; dataUrl: string }>;
   motionResiduals?: Array<{ timestampRange: string; dataUrl: string; meanDiff: number }>;
 }
@@ -123,11 +132,13 @@ interface FollowUpRequestBody {
   mimeType?: string;
   base64Data?: string;
   textContent?: string;
+  language?: string;
 }
 
 interface ChatRequestBody {
   messages: Array<{ role: 'user' | 'model'; text: string }>;
   activeScanSummary?: string;
+  language?: string;
   attachment?: {
     mimeType: string;
     base64Data?: string;
@@ -136,15 +147,23 @@ interface ChatRequestBody {
   };
 }
 
+const SERVER_LANGUAGE_LABELS: Record<string, string> = {
+  en: 'English',
+  hi: 'Hindi (Devanagari script)',
+  ta: 'Tamil (Tamil script)',
+  es: 'Spanish',
+};
+
 function buildPrimaryExaminerPrompt(
   modality: MediaModality,
   fileName: string,
   instructions?: string,
-  localSummary?: string
+  localSummary?: string,
+  language?: string
 ): string {
   const modalityChecklist: Record<MediaModality, string> = {
     image:
-      'Examine scene physics and 1:1 micro-structure across the full photo AND attached 1:1 Native Smart Crops (including Face/Skin Micro-Detail when present), High-Pass Noiseprint map, and 2D FFT Spectrum: inconsistent light sources/shadows, distorted tiny text/logos/clocks, fused hair roots or jewelry, mismatched iris catchlights/pupils, waxy or unnaturally patchy Noiseprint residuals vs real CMOS grain, and periodic off-axis upsampling spikes in the 2D FFT spectrum. Distinguish normal smartphone HDR/JPEG compression from genuine generative artifacts. Also locate up to 4 normalized [ymin, xmin, ymax, xmax] (0-1000 scale) hotspot regions where clues appear.',
+      'Examine scene physics and 1:1 micro-structure across the full photo AND attached 1:1 Native Smart Crops (including Face/Skin Micro-Detail when present), High-Pass Noiseprint map, and 2D FFT Spectrum: (1) inconsistent light sources & shadow vectors, (2) mismatched iris catchlights/pupils, (3) hands, fingers, teeth, jewelry & fused hair roots, (4) distorted tiny text/logos/clocks & background vanishing points, (5) waxy or unnaturally patchy Noiseprint residuals vs real CMOS grain, and (6) periodic off-axis upsampling spikes in the 2D FFT spectrum. Distinguish normal smartphone HDR/JPEG compression from genuine generative artifacts. Also locate up to 4 normalized [ymin, xmin, ymax, xmax] (0-1000 scale) hotspot regions where clues appear.',
     video:
       'Inspect temporal coherence across both the overview/burst keyframes AND the attached Motion Residual Diff Maps (|Frame[t+1] - Frame[t]|): look for edge boiling on bricks/foliage/hair, face-swap mask seams, erratic blink intervals, rPPG biological pulse absence, and lip-sync mismatches.',
     audio:
@@ -152,6 +171,12 @@ function buildPrimaryExaminerPrompt(
     text:
       'Inspect sentence burstiness, vocabulary predictability, repetitive transitional scaffolding ("Furthermore", "Moreover", "In today\'s rapidly evolving..."), and overly balanced paragraph structure.',
   };
+
+  const langCode = normalizeResponseLanguage(language);
+  const langDirective =
+    langCode === 'en'
+      ? ''
+      : `Language Rule: Write verdictSummary, tldrSummary, crossCheckSummary, instructionResponse, technicalArtifacts[].observation, intentAnalysis.rationale, recommendedVerificationSteps, and followUpSuggestions naturally in ${SERVER_LANGUAGE_LABELS[langCode]}. Keep JSON keys and enum values in English.`;
 
   return [
     'You are VisionAI, a crisp, accurate 3-layer digital media forensics analyzer specifically built to inspect images, video, audio, and text for AI generation and deepfakes. Never identify yourself as Gemini or Google AI.',
@@ -161,6 +186,7 @@ function buildPrimaryExaminerPrompt(
     instructions?.trim()
       ? `User Custom Instructions (MUST answer directly and concisely in instructionResponse): "${instructions.trim()}"`
       : 'No custom instructions provided — set instructionResponse to an empty string "".',
+    langDirective,
     'Layer-3 Adversarial Audit & Plain-English Clarity Rules: Challenge your own primary score (could real-world compression explain this, or are subtle semantic/structural flaws exposing AI synthesis?). Output adversarialAiProbability (0-100), a crisp 1-sentence crossCheckSummary, a concise 2-sentence verdictSummary, an everyday non-technical tldrSummary ("What looks real or suspicious in simple everyday words"), up to 4 spatial hotspots for images ([ymin, xmin, ymax, xmax] 0-1000, empty array for non-images), top 3–4 highest-signal technicalArtifacts, 2–3 metadataAndProvenanceClues, Pro-Intent & Risk classification, 2–3 practical recommendedVerificationSteps, and 3 concise followUpSuggestions the user might click next.',
   ]
     .filter(Boolean)
@@ -472,9 +498,56 @@ function handleGeminiError(err: unknown, res: Response): void {
 
 
 
+// Bounded anonymous SHA-256 verdict cache (never stores raw images/media)
+const VERDICT_CACHE_MAX = 250;
+const verdictCache = new Map<string, Record<string, unknown>>();
+const RATE_WINDOW_MS = 60_000;
+const ipBuckets = new Map<string, number[]>();
+
+function setVerdictCache(key: string, value: Record<string, unknown>) {
+  if (verdictCache.has(key)) verdictCache.delete(key);
+  verdictCache.set(key, value);
+  if (verdictCache.size > VERDICT_CACHE_MAX) {
+    const oldest = verdictCache.keys().next().value;
+    if (oldest) verdictCache.delete(oldest);
+  }
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '30mb' }));
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') {
+      next();
+      return;
+    }
+    const limit =
+      req.path === '/analyze' || req.path === '/compare' ? 20 : 40;
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'local')
+      .split(',')[0]
+      .trim();
+    const bucketKey = `${req.path}:${ip}`;
+    const now = Date.now();
+    const cutoff = now - RATE_WINDOW_MS;
+    const hits = (ipBuckets.get(bucketKey) || []).filter((t) => t > cutoff);
+    res.setHeader('X-RateLimit-Limit', String(limit));
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, limit - hits.length - 1)));
+    if (hits.length >= limit) {
+      const retryAfter = Math.max(1, Math.ceil(((hits[0] || now) + RATE_WINDOW_MS - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      res.status(429).json({
+        error: `Too many requests. Please wait ${retryAfter}s before trying again.`,
+      });
+      return;
+    }
+    hits.push(now);
+    ipBuckets.set(bucketKey, hits);
+    if (ipBuckets.size > 2000) {
+      const oldest = ipBuckets.keys().next().value;
+      if (oldest) ipBuckets.delete(oldest);
+    }
+    next();
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     const now = Date.now();
@@ -510,6 +583,19 @@ async function startServer() {
 
     if (!modality || !['image', 'video', 'audio', 'text'].includes(modality)) {
       res.status(400).json({ error: 'Invalid or missing media modality.' });
+      return;
+    }
+
+    const langCode = normalizeResponseLanguage(body.language);
+    const customInstr = typeof body.instructions === 'string' ? body.instructions.trim() : '';
+    const validHash = isValidSha256Hex(body.sha256) ? body.sha256 : null;
+    const cacheKey = validHash && !customInstr ? `v2:${modality}:${langCode}:${validHash}` : null;
+    if (cacheKey && verdictCache.has(cacheKey)) {
+      const cached = verdictCache.get(cacheKey)!;
+      verdictCache.delete(cacheKey);
+      verdictCache.set(cacheKey, cached);
+      res.setHeader('X-VisionAI-Cache', 'HIT');
+      res.json({ ...cached, cacheHit: true });
       return;
     }
 
@@ -612,8 +698,9 @@ async function startServer() {
     const primaryPrompt = buildPrimaryExaminerPrompt(
       modality,
       body.fileName || 'evidence',
-      body.instructions,
-      body.localSummary
+      customInstr,
+      body.localSummary,
+      langCode
     );
 
     try {
@@ -756,9 +843,17 @@ async function startServer() {
         modelUsed: usedDebatePass
           ? `${modelUsed} (High-Res + 2-Pass Debate)`
           : `${modelUsed} (High-Res Ensemble)`,
+        provenance: body.provenance,
       });
 
-      res.json(normalized);
+      if (cacheKey) {
+        setVerdictCache(cacheKey, normalized as unknown as Record<string, unknown>);
+        res.setHeader('X-VisionAI-Cache', 'MISS');
+      } else {
+        res.setHeader('X-VisionAI-Cache', 'BYPASS');
+      }
+
+      res.json({ ...normalized, cacheHit: false });
     } catch (err: unknown) {
       handleGeminiError(err, res);
     }
@@ -994,8 +1089,11 @@ async function startServer() {
       typeof body.activeScanSummary === 'string' && body.activeScanSummary.trim()
         ? `\n\nActive Media Context in Thread:\n${body.activeScanSummary.trim()}`
         : '';
+    const langCode = normalizeResponseLanguage(body.language);
+    const langNote =
+      langCode === 'en' ? '' : `\n\nLanguage Rule: Respond naturally in ${SERVER_LANGUAGE_LABELS[langCode]}.`;
 
-    const systemInstruction = `${VISIONAI_CHAT_PERSONA}${activeScanNote}`;
+    const systemInstruction = `${VISIONAI_CHAT_PERSONA}${activeScanNote}${langNote}`;
     const lastUserPrompt =
       cleanedMessages[cleanedMessages.length - 1]?.text || '';
     const hasImageAttachment = Boolean(

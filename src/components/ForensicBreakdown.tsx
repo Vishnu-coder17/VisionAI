@@ -6,15 +6,20 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  ExternalLink,
   FileCode2,
   Fingerprint,
   Flame,
+  ImageDown,
   Layers,
+  Lock,
   MessageSquareText,
   Printer,
   Scale,
+  Share2,
   ShieldAlert,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
@@ -30,6 +35,8 @@ import {
   formatForensicReportText,
 } from '../utils/forensics';
 import { downloadTextFile } from '../utils/mediaClient';
+import { playSubtleClick } from '../utils/soundFx';
+import { shareOrDownloadVerdictCard } from '../utils/verdictCard';
 import { HotspotImageViewer } from './HotspotImageViewer';
 import { VerdictGauge } from './VerdictGauge';
 import { VisualProofPanel } from './VisualProofPanel';
@@ -65,7 +72,22 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
     details: false,
   });
   const [showTechDetails, setShowTechDetails] = useState(false);
+  const [cardStatus, setCardStatus] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const { analysis, evidence } = report;
+
+  const handleVerdictCard = async (preferShare: boolean) => {
+    if (cardStatus === 'busy') return;
+    playSubtleClick();
+    setCardStatus('busy');
+    try {
+      await shareOrDownloadVerdictCard(report, visuals?.previewUrl, preferShare);
+      setCardStatus('done');
+      setTimeout(() => setCardStatus('idle'), 2000);
+    } catch {
+      setCardStatus('error');
+      setTimeout(() => setCardStatus('idle'), 2500);
+    }
+  };
 
   const handleSelectDetailTab = (tab: DetailTab) => {
     setDetailTab(tab);
@@ -164,8 +186,48 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
           <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-[#FF479E]" aria-hidden="true" />
         )}
         <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
-            Safe to Share?
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+              <span>Safe to Share?</span>
+              {analysis.cacheHit && (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-sky-300">
+                  <Zap className="h-3 w-3" aria-hidden="true" />
+                  Edge Cache Hit
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="share-verdict-card-btn"
+                disabled={cardStatus === 'busy'}
+                onClick={() => void handleVerdictCard(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-zinc-100 hover:border-[#FF6B2B]/55 hover:bg-white/[0.09] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Share2 className="h-3 w-3 text-[#FF8A4C]" aria-hidden="true" />
+                <span>
+                  {cardStatus === 'busy'
+                    ? 'Rendering...'
+                    : cardStatus === 'done'
+                    ? 'Card Ready'
+                    : cardStatus === 'error'
+                    ? 'Retry Card'
+                    : 'Share Card'}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="download-verdict-card-btn"
+                disabled={cardStatus === 'busy'}
+                onClick={() => void handleVerdictCard(false)}
+                aria-label="Download PNG verdict card"
+                title="Download 1080×1350 PNG verdict card"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2 py-1 text-[11px] font-semibold text-zinc-200 hover:border-sky-400/55 hover:text-white transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <ImageDown className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                <span className="hidden sm:inline">PNG</span>
+              </button>
+            </div>
           </div>
           <div className="flex flex-col gap-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
             <span className="font-semibold text-white">{safeVerdict.badge}</span>
@@ -461,6 +523,14 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
                 ID: {report.reportId}
               </span>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleVerdictCard(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-100 hover:border-sky-400/50 hover:text-white transition-colors cursor-pointer"
+                >
+                  <ImageDown className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                  <span>Card .PNG</span>
+                </button>
                 {onPrintReport && (
                   <button
                     type="button"
@@ -489,6 +559,45 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
                 </button>
               </div>
             </div>
+
+            {evidence.modality === 'image' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-400">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-zinc-300">Reverse source search:</span>
+                  <a
+                    href="https://lens.google.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sky-300 hover:text-white underline-offset-2 hover:underline"
+                  >
+                    <span>Google Lens</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                  <a
+                    href="https://tineye.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sky-300 hover:text-white underline-offset-2 hover:underline"
+                  >
+                    <span>TinEye</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                  <a
+                    href="https://www.bing.com/visualsearch"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sky-300 hover:text-white underline-offset-2 hover:underline"
+                  >
+                    <span>Bing Visual</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                </div>
+                <span className="inline-flex items-center gap-1 text-zinc-500">
+                  <Lock className="h-3 w-3 text-emerald-400/80" aria-hidden="true" />
+                  <span>Processed locally · Images never stored on disk</span>
+                </span>
+              </div>
+            )}
         </motion.div>
       )}
 

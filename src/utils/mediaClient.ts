@@ -89,15 +89,16 @@ export async function ensureForensicSignals(
   return evidence;
 }
 
-async function computeSha256Prefix(buffer: ArrayBuffer): Promise<string | undefined> {
+async function computeSha256Digest(
+  buffer: ArrayBuffer
+): Promise<{ full: string; prefix: string } | undefined> {
   try {
     if (!globalThis.crypto?.subtle) return undefined;
     const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', buffer);
-    const bytes = Array.from(new Uint8Array(hashBuffer));
-    return bytes
-      .slice(0, 8)
+    const full = Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
+    return { full, prefix: full.slice(0, 16) };
   } catch {
     return undefined;
   }
@@ -404,7 +405,7 @@ async function inspectImageForensicsFromElement(
         // Main-thread fallback when Web Workers are unavailable
         pixelMetrics = analyzeRgbaPixels(sampleRgba, w, h);
 
-        const fft = compute2dFftSpectrum(sampleRgba, w, h, 96);
+        const fft = compute2dFftSpectrum(sampleRgba, w, h, 128);
         frequencyMetrics = fft.metrics;
         fftPreviewUrl = rgbaToCompactDataUrl(fft.fftRgba, fft.size, fft.size);
 
@@ -714,7 +715,9 @@ export async function prepareFileEvidence(file: File): Promise<PreparedEvidence>
 
   let mimeType = resolveCanonicalMimeType(file.type, file.name);
   const buffer = await file.arrayBuffer();
-  const sha256Prefix = await computeSha256Prefix(buffer);
+  const digest = await computeSha256Digest(buffer);
+  const sha256 = digest?.full;
+  const sha256Prefix = digest?.prefix;
 
   if (modality === 'text' && mimeType === 'text/plain') {
     const textContent = new TextDecoder('utf-8').decode(buffer);
@@ -727,6 +730,7 @@ export async function prepareFileEvidence(file: File): Promise<PreparedEvidence>
         mimeType,
         modality,
         fileSizeBytes: file.size,
+        sha256,
         sha256Prefix,
         textHeuristics: computeTextHeuristics(textContent),
       },
@@ -805,6 +809,7 @@ export async function prepareFileEvidence(file: File): Promise<PreparedEvidence>
       mimeType,
       modality,
       fileSizeBytes: file.size,
+      sha256,
       sha256Prefix,
       dimensions,
       metadata,

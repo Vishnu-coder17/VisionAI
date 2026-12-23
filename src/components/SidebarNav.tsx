@@ -16,6 +16,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { ForensicReport, WorkspaceTab } from '../types/forensics';
 import { getBrandMeta } from '../utils/appMode';
 import { deriveVerdictBand } from '../utils/forensics';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarNavProps {
   activeTab: WorkspaceTab;
@@ -355,6 +356,11 @@ export const SidebarNav = memo(function SidebarNav({
             </ul>
           )}
         </div>
+      </div>
+
+      {/* PWA Install Button */}
+      <div className="px-3 pb-3 empty:hidden">
+        <PWAInstallButton />
       </div>
 
       {/* Academic Capstone Footer (only visible when ?mode=school) */}

@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Aperture,
+  Globe,
+  Lock,
   Menu,
   MessageSquarePlus,
   PanelLeftOpen,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { BatchResultsPanel } from './components/BatchResultsPanel';
+import { CameraCaptureModal } from './components/CameraCaptureModal';
 import { ComposerBar } from './components/ComposerBar';
 import { CursorDotGrid } from './components/CursorDotGrid';
 import { HistoryTab } from './components/HistoryTab';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrintReportView } from './components/PrintReportView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SampleLabTab } from './components/SampleLabTab';
 import { ScanningIndicator } from './components/ScanningIndicator';
 import { SidebarNav } from './components/SidebarNav';
@@ -27,12 +35,21 @@ import {
   classifyMediaSubmissionIntent,
   classifyTextSubmissionIntent,
   deriveSafeToShareVerdict,
+  deriveVerdictBand,
   extractMediaUrlCandidate,
   formatBytes,
+  normalizeResponseLanguage,
   PROBABILISTIC_DISCLAIMER,
+  SUPPORTED_LANGUAGES,
 } from './utils/forensics';
+import type { SupportedLanguageCode } from './utils/forensics';
 import { getBrandMeta, isSchoolModeFromSearch } from './utils/appMode';
 import { isNearScrollBottom } from './utils/performanceHelpers';
+import {
+  isSoundEnabled,
+  playScanCompleteChime,
+  setSoundEnabled,
+} from './utils/soundFx';
 import {
   ensureForensicSignals,
   extractClipboardImageFiles,
@@ -44,6 +61,8 @@ import {
 import type { PreparedEvidence } from './utils/mediaClient';
 
 const HISTORY_STORAGE_KEY = 'visionai_session_history_v1';
+const LANGUAGE_STORAGE_KEY = 'visionai_lang_v1';
+const SHARE_CACHE_NAME = 'visionai-share-inbox-v1';
 const LEGACY_HISTORY_KEYS = [
   'vera_session_history_v1',
   'veritaslens_session_history_v2',
@@ -281,6 +300,17 @@ export default function App() {
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [stagingError, setStagingError] = useState<string | null>(null);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+  const [language, setLanguage] = useState<SupportedLanguageCode>(() => {
+    try {
+      return normalizeResponseLanguage(localStorage.getItem(LANGUAGE_STORAGE_KEY));
+    } catch {
+      return 'en';
+    }
+  });
+  const [batchReports, setBatchReports] = useState<ForensicReport[]>([]);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [printData, setPrintData] = useState<{
     report: ForensicReport;
     previewUrl?: string;
@@ -348,12 +378,30 @@ export default function App() {
     return () => window.cancelAnimationFrame(raf);
   }, [turns.length, isBusy, busyMode, lastTurnTextLen]);
 
+  const handleToggleSound = useCallback(() => {
+    setSoundOn((prev) => {
+      const next = !prev;
+      setSoundEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleLanguageChange = useCallback((nextLang: SupportedLanguageCode) => {
+    setLanguage(nextLang);
+    try {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const handleFilesSelected = useCallback(async (files: File[]) => {
     setStagingError(null);
     try {
-      const preparedList = await Promise.all(files.slice(0, 2).map(prepareFileEvidence));
+      const limited = files.slice(0, 8);
+      const preparedList = await Promise.all(limited.map(prepareFileEvidence));
       setStagedFiles((prev) => {
-        if (preparedList.length === 2 && preparedList.every((p) => p.telemetry.modality === 'image')) {
+        if (preparedList.length >= 2) {
           return preparedList;
         }
         const incoming = preparedList[0];
@@ -374,6 +422,62 @@ export default function App() {
       );
     }
   }, []);
+
+  // Consume incoming Web Share Target payloads (/?shared=1) from Cache API
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('shared') !== '1') return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const cache = await caches.open(SHARE_CACHE_NAME);
+        const metaRes = await cache.match('/__shared_meta');
+        if (!metaRes) return;
+        const meta = (await metaRes.json()) as {
+          hasFile?: boolean;
+          fileName?: string;
+          mimeType?: string;
+          text?: string;
+          url?: string;
+        };
+        const fileRes = meta.hasFile ? await cache.match('/__shared_file') : null;
+        await cache.delete('/__shared_meta');
+        await cache.delete('/__shared_file');
+
+        if (cancelled) return;
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('shared');
+        window.history.replaceState({}, '', cleanUrl.toString());
+
+        if (fileRes) {
+          const blob = await fileRes.blob();
+          const sharedFile = new File([blob], meta.fileName || 'shared_media', {
+            type: meta.mimeType || blob.type || 'image/jpeg',
+          });
+          await handleFilesSelected([sharedFile]);
+        } else if (meta.url || meta.text) {
+          const candidate = [meta.url, meta.text].filter(Boolean).join('\n');
+          const urlHit = extractMediaUrlCandidate(candidate);
+          if (urlHit) {
+            await fetchAndScanRemoteUrl(urlHit.url, urlHit.remainingInstructions);
+          } else if (candidate.trim()) {
+            const prepared = prepareTextEvidence(candidate, 'shared_text.txt');
+            setStagedFiles([prepared]);
+            setActiveTab('analyze');
+          }
+        }
+      } catch {
+        // Ignore share inbox read errors
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleFilesSelected]);
 
   // Global clipboard paste support for screenshots & copied images on Analyze tab
   useEffect(() => {
@@ -647,6 +751,7 @@ export default function App() {
             mimeType: evidenceSnapshot.telemetry.mimeType,
             base64Data: evidenceSnapshot.base64Data,
             textContent: evidenceSnapshot.textContent,
+            language,
           },
           appendDelta
         );
@@ -700,6 +805,7 @@ export default function App() {
               ? `${reportSnapshot.evidence.fileName}: ${reportSnapshot.analysis.verdictLabel} (${reportSnapshot.analysis.aiProbability}%). ${reportSnapshot.analysis.verdictSummary}`
               : undefined,
             attachment: attachmentPayload,
+            language,
           },
           appendDelta
         );
@@ -791,6 +897,16 @@ export default function App() {
           localSignalScore: getLocalSignalScore(targetEvidence),
           localNeuralScore: targetEvidence.telemetry.localNeural?.aiScore ?? null,
           compressionWarning,
+          sha256: targetEvidence.telemetry.sha256,
+          language,
+          provenance: targetEvidence.telemetry.metadata
+            ? {
+                aiGeneratorSignatures:
+                  targetEvidence.telemetry.metadata.aiGeneratorSignatures,
+                c2paTool: targetEvidence.telemetry.metadata.c2paTool,
+                hasC2pa: targetEvidence.telemetry.metadata.hasC2pa,
+              }
+            : undefined,
           noiseprintDataUrl: targetEvidence.noiseprintPreviewUrl,
           fftDataUrl: targetEvidence.fftPreviewUrl,
           smartCrops: targetEvidence.smartCrops?.map((c) => ({
@@ -813,9 +929,11 @@ export default function App() {
       }
 
       const rawAnalysis = payload as ForensicAnalysisResult;
+      const cacheHitHeader = response.headers.get('X-VisionAI-Cache') === 'HIT';
       const hasC2pa = Boolean(targetEvidence.telemetry.metadata?.hasC2pa);
       const analysis: ForensicAnalysisResult = {
         ...rawAnalysis,
+        cacheHit: Boolean(rawAnalysis.cacheHit || cacheHitHeader),
         safeToShare: deriveSafeToShareVerdict(
           rawAnalysis.aiProbability,
           rawAnalysis.intentAnalysis.riskLevel,
@@ -833,6 +951,7 @@ export default function App() {
         disclaimer: PROBABILISTIC_DISCLAIMER,
       };
 
+      playScanCompleteChime(deriveVerdictBand(analysis.aiProbability).tone);
       setActiveEvidenceContext(targetEvidence);
       setActiveReportContext(report);
       setHistory((prev) => [report, ...prev].slice(0, 20));
@@ -856,11 +975,14 @@ export default function App() {
           },
         },
       ]);
+      return report;
     } catch (err) {
       const errId = `err-${Date.now()}`;
       setRetryAction({
         errorTurnId: errId,
-        run: () => executeSingleScan(targetEvidence, customInstructions, errId),
+        run: async () => {
+          await executeSingleScan(targetEvidence, customInstructions, errId);
+        },
       });
       setTurns((prev) => [
         ...prev,
@@ -1042,6 +1164,40 @@ export default function App() {
       return;
     }
 
+    // 0. Batch Drop Mode (3+ staged files)
+    if (stagedFiles.length >= 3) {
+      const queue = [...stagedFiles];
+      setStagedFiles([]);
+      setBatchReports([]);
+      setBatchProgress({ done: 0, total: queue.length });
+      const collected: ForensicReport[] = [];
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `user-batch-${Date.now()}-${i}`,
+            role: 'user',
+            timestamp: new Date().toISOString(),
+            instructions: trimmedInstructions || undefined,
+            evidencePreview: {
+              fileName: item.telemetry.fileName,
+              modality: item.telemetry.modality,
+              previewUrl: item.previewUrl,
+              fileSizeBytes: item.telemetry.fileSizeBytes,
+            },
+          },
+        ]);
+        const rep = await executeSingleScan(item, trimmedInstructions);
+        if (rep) {
+          collected.push(rep);
+          setBatchReports([...collected]);
+        }
+        setBatchProgress({ done: i + 1, total: queue.length });
+      }
+      return;
+    }
+
     // 1. Side-by-Side Image Compare Mode (2 staged images)
     if (
       stagedFiles.length === 2 &&
@@ -1168,6 +1324,12 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <OfflineIndicator />
+      <CameraCaptureModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onCapture={(file) => void handleFilesSelected([file])}
+      />
       <PrintReportView
         report={printData?.report ?? activeReportContext}
         previewUrl={printData?.previewUrl}
@@ -1247,6 +1409,52 @@ export default function App() {
                   {brand.badgeLabel}
                 </span>
               )}
+
+              <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-1.5 py-1 sm:px-2">
+                <Globe className="h-3.5 w-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                <label htmlFor="visionai-lang-select" className="sr-only">
+                  Response language
+                </label>
+                <select
+                  id="visionai-lang-select"
+                  value={language}
+                  onChange={(e) =>
+                    handleLanguageChange(normalizeResponseLanguage(e.target.value))
+                  }
+                  data-testid="language-selector"
+                  className="bg-transparent text-[11px] font-medium text-zinc-200 focus:outline-none cursor-pointer"
+                >
+                  {SUPPORTED_LANGUAGES.map((lang) => (
+                    <option
+                      key={lang.code}
+                      value={lang.code}
+                      className="bg-[#111119] text-zinc-100"
+                    >
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                aria-label={soundOn ? 'Mute sound effects' : 'Enable subtle sound effects'}
+                title={soundOn ? 'Sound effects on' : 'Sound effects muted'}
+                data-testid="sound-toggle-btn"
+                className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-300 hover:border-white/[0.18] hover:text-white transition-colors cursor-pointer"
+              >
+                {soundOn ? (
+                  <Volume2 className="h-3.5 w-3.5 text-[#FF8A4C]" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+                )}
+              </button>
+
+              <div className="sm:hidden empty:hidden">
+                <PWAInstallButton compact />
+              </div>
+
               <AnimatePresence initial={false}>
                 {turns.length > 0 && activeTab === 'analyze' && (
                   <motion.button
@@ -1261,7 +1469,7 @@ export default function App() {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#FF6B2B]/40 bg-[#FF6B2B]/10 px-3 py-1.5 text-xs font-medium text-[#FF8A4C] hover:bg-[#FF6B2B]/20 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>New Thread</span>
+                    <span className="hidden sm:inline">New Thread</span>
                   </motion.button>
                 )}
               </AnimatePresence>
@@ -1347,6 +1555,7 @@ export default function App() {
                           onFilesSelected={handleFilesSelected}
                           onRemoveStagedAt={handleRemoveStagedAt}
                           onSubmit={handleSubmit}
+                          onOpenCamera={() => setIsCameraOpen(true)}
                         />
 
                         {stagingError && (
@@ -1373,7 +1582,11 @@ export default function App() {
                           ))}
                         </div>
 
-                        <p className="mt-3.5 text-center text-[11px] text-zinc-500">
+                        <p className="mt-3.5 text-center text-[11px] leading-relaxed text-zinc-400">
+                          <Lock className="mr-1.5 inline-block h-3 w-3 -translate-y-[1px] text-emerald-400" aria-hidden="true" />
+                          <span>Local forensics run on your device · Uploaded files are never stored on disk</span>
+                        </p>
+                        <p className="mt-1.5 text-center text-[11px] text-zinc-500">
                           {PROBABILISTIC_DISCLAIMER}
                         </p>
                         {brand.academicFooter && (
@@ -1394,6 +1607,15 @@ export default function App() {
                         className="gpu-scroll flex-1 overflow-y-auto overscroll-contain"
                       >
                         <div className="mx-auto w-full max-w-3xl space-y-7 px-4 py-7 sm:px-6">
+                        <BatchResultsPanel
+                          reports={batchReports}
+                          progress={batchProgress}
+                          onOpenReport={handleOpenHistoryReport}
+                          onDismiss={() => {
+                            setBatchReports([]);
+                            setBatchProgress(null);
+                          }}
+                        />
                         {turns.map((turn) => (
                           <ThreadMessageItem
                             key={turn.id}
@@ -1448,6 +1670,7 @@ export default function App() {
                             onFilesSelected={handleFilesSelected}
                             onRemoveStagedAt={handleRemoveStagedAt}
                             onSubmit={handleSubmit}
+                            onOpenCamera={() => setIsCameraOpen(true)}
                           />
                           <p className="mt-1.5 hidden text-center text-[10.5px] leading-tight text-zinc-500 sm:block">
                             {PROBABILISTIC_DISCLAIMER}

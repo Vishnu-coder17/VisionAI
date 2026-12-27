@@ -22,6 +22,11 @@ export const SCHOOL_BADGE_LABEL = 'CBSE Class 11 AI Capstone Project';
 export const SCHOOL_FOOTER_LABEL =
   'CBSE Class 11 AI Capstone Project · Academic Evaluation Edition';
 
+export const OWNER_PROFILE = {
+  name: 'V.Vishnupriyan',
+  dob: '17/1/2011',
+} as const;
+
 /**
  * Checks whether the current URL query string enables school/capstone mode
  * via `?mode=school` (case-insensitive, surrounding whitespace ignored).
@@ -31,6 +36,17 @@ export function isSchoolModeFromSearch(search: string): boolean {
   const params = new URLSearchParams(normalized);
   const mode = params.get('mode');
   return mode !== null && mode.trim().toLowerCase() === 'school';
+}
+
+/**
+ * Checks whether the current URL query string enables owner mode
+ * via `?mode=owner` (case-insensitive, surrounding whitespace ignored).
+ */
+export function isOwnerModeFromSearch(search: string): boolean {
+  const normalized = search.startsWith('?') ? search.slice(1) : search;
+  const params = new URLSearchParams(normalized);
+  const mode = params.get('mode');
+  return mode !== null && mode.trim().toLowerCase() === 'owner';
 }
 
 /**

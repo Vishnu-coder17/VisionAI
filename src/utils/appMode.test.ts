@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getBrandMeta,
+  isOwnerModeFromSearch,
   isSchoolModeFromSearch,
+  OWNER_PROFILE,
   PUBLIC_BRAND_TITLE,
   SCHOOL_BADGE_LABEL,
 } from './appMode.ts';
@@ -51,3 +53,19 @@ test('getBrandMeta reveals badge, academic footer, and viva guide labels in scho
   assert.ok(brand.printHeaderSubtitle.includes('CBSE Class 11 AI Capstone Project'));
   assert.ok(brand.printFooterLabel?.includes('CBSE Class 11 AI Capstone Project'));
 });
+
+test('isOwnerModeFromSearch returns true only when mode=owner (case-insensitive)', () => {
+  assert.equal(isOwnerModeFromSearch(''), false);
+  assert.equal(isOwnerModeFromSearch('?mode=school'), false);
+  assert.equal(isOwnerModeFromSearch('?owner=true'), false);
+  assert.equal(isOwnerModeFromSearch('?mode=owner'), true);
+  assert.equal(isOwnerModeFromSearch('mode=owner'), true);
+  assert.equal(isOwnerModeFromSearch('?foo=1&mode=OWNER'), true);
+  assert.equal(isOwnerModeFromSearch('?mode=%20owner%20'), true);
+});
+
+test('OWNER_PROFILE stores the exact owner name and DOB', () => {
+  assert.equal(OWNER_PROFILE.name, 'V.Vishnupriyan');
+  assert.equal(OWNER_PROFILE.dob, '17/1/2011');
+});
+

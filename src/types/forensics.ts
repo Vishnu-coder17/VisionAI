@@ -24,7 +24,7 @@ export type TrustRiskLevel =
   | 'Moderate Caution'
   | 'High Misinformation Risk';
 
-export type WorkspaceTab = 'analyze' | 'samples' | 'history' | 'viva';
+export type WorkspaceTab = 'analyze' | 'samples' | 'history' | 'viva' | 'owner';
 
 export interface TechnicalArtifact {
   category: string;

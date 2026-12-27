@@ -6,6 +6,7 @@ import {
   Menu,
   MessageSquarePlus,
   PanelLeftOpen,
+  User,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { ComposerBar } from './components/ComposerBar';
 import { CursorDotGrid } from './components/CursorDotGrid';
 import { HistoryTab } from './components/HistoryTab';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OwnerDetailsTab } from './components/OwnerDetailsTab';
 import { PrintReportView } from './components/PrintReportView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SampleLabTab } from './components/SampleLabTab';
@@ -43,7 +45,7 @@ import {
   SUPPORTED_LANGUAGES,
 } from './utils/forensics';
 import type { SupportedLanguageCode } from './utils/forensics';
-import { getBrandMeta, isSchoolModeFromSearch } from './utils/appMode';
+import { getBrandMeta, isOwnerModeFromSearch, isSchoolModeFromSearch } from './utils/appMode';
 import { isNearScrollBottom } from './utils/performanceHelpers';
 import {
   isSoundEnabled,
@@ -277,6 +279,10 @@ const HOME_STARTER_PROMPTS = [
 export default function App() {
   const isSchoolMode = useMemo(
     () => (typeof window === 'undefined' ? false : isSchoolModeFromSearch(window.location.search)),
+    []
+  );
+  const isOwnerMode = useMemo(
+    () => (typeof window === 'undefined' ? false : isOwnerModeFromSearch(window.location.search)),
     []
   );
   const brand = useMemo(() => getBrandMeta(isSchoolMode), [isSchoolMode]);
@@ -1320,6 +1326,7 @@ export default function App() {
     samples: 'Sample Lab',
     history: 'Scan History',
     viva: brand.guideNavLabel,
+    owner: 'Owner Details',
   };
 
   return (
@@ -1354,6 +1361,7 @@ export default function App() {
           onCloseMobile={handleCloseMobileSidebar}
           onToggleDesktop={handleToggleDesktopSidebar}
           isSchoolMode={isSchoolMode}
+          isOwnerMode={isOwnerMode}
         />
 
         <div className="relative z-10 flex min-w-0 min-h-0 flex-1 flex-col">
@@ -1408,6 +1416,25 @@ export default function App() {
                 >
                   {brand.badgeLabel}
                 </span>
+              )}
+
+              {isOwnerMode && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('owner')}
+                  data-testid="owner-details-header-btn"
+                  aria-label="Owner Details"
+                  title="Owner Details"
+                  aria-current={activeTab === 'owner' ? 'page' : undefined}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 sm:px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    activeTab === 'owner'
+                      ? 'border-[#FF6B2B]/60 bg-[#FF6B2B]/16 text-white'
+                      : 'border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:border-[#FF6B2B]/40 hover:text-white'
+                  }`}
+                >
+                  <User className="h-3.5 w-3.5 text-[#FF8A4C]" aria-hidden="true" />
+                  <span className="hidden sm:inline">Owner Details</span>
+                </button>
               )}
 
               <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-1.5 py-1 sm:px-2">
@@ -1715,6 +1742,10 @@ export default function App() {
 
               {activeTab === 'viva' && (
                 <VivaGuideTab key="viva-tab" isSchoolMode={isSchoolMode} />
+              )}
+
+              {activeTab === 'owner' && isOwnerMode && (
+                <OwnerDetailsTab key="owner-tab" />
               )}
           </main>
         </div>

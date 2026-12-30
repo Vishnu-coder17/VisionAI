@@ -24,7 +24,7 @@ export type TrustRiskLevel =
   | 'Moderate Caution'
   | 'High Misinformation Risk';
 
-export type WorkspaceTab = 'analyze' | 'samples' | 'history' | 'viva' | 'owner';
+export type WorkspaceTab = 'analyze' | 'samples' | 'history' | 'viva';
 
 export interface TechnicalArtifact {
   category: string;
@@ -233,6 +233,7 @@ export interface ForensicReport {
   projectTitle: string;
   instructionsUsed?: string;
   archived?: boolean;
+  userFeedback?: 'accurate' | 'actually_real' | 'actually_ai';
   evidence: LocalEvidenceTelemetry;
   analysis: ForensicAnalysisResult;
   disclaimer: string;

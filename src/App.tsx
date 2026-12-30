@@ -6,7 +6,7 @@ import {
   Menu,
   MessageSquarePlus,
   PanelLeftOpen,
-  User,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -17,7 +17,6 @@ import { ComposerBar } from './components/ComposerBar';
 import { CursorDotGrid } from './components/CursorDotGrid';
 import { HistoryTab } from './components/HistoryTab';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { OwnerDetailsTab } from './components/OwnerDetailsTab';
 import { PrintReportView } from './components/PrintReportView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SampleLabTab } from './components/SampleLabTab';
@@ -45,8 +44,9 @@ import {
   SUPPORTED_LANGUAGES,
 } from './utils/forensics';
 import type { SupportedLanguageCode } from './utils/forensics';
-import { getBrandMeta, isOwnerModeFromSearch, isSchoolModeFromSearch } from './utils/appMode';
+import { getBrandMeta, isSchoolModeFromSearch } from './utils/appMode';
 import { isNearScrollBottom } from './utils/performanceHelpers';
+import { SAMPLE_EVIDENCE_ITEMS } from './utils/sampleEvidence';
 import {
   isSoundEnabled,
   playScanCompleteChime,
@@ -279,10 +279,6 @@ const HOME_STARTER_PROMPTS = [
 export default function App() {
   const isSchoolMode = useMemo(
     () => (typeof window === 'undefined' ? false : isSchoolModeFromSearch(window.location.search)),
-    []
-  );
-  const isOwnerMode = useMemo(
-    () => (typeof window === 'undefined' ? false : isOwnerModeFromSearch(window.location.search)),
     []
   );
   const brand = useMemo(() => getBrandMeta(isSchoolMode), [isSchoolMode]);
@@ -619,6 +615,36 @@ export default function App() {
   const handleClearAllHistory = useCallback(() => {
     setHistory([]);
   }, []);
+
+  const handleReportFeedback = useCallback(
+    (reportId: string, feedback: 'accurate' | 'actually_real' | 'actually_ai') => {
+      setHistory((prev) =>
+        prev.map((item) =>
+          item.reportId === reportId
+            ? {
+                ...item,
+                userFeedback: item.userFeedback === feedback ? undefined : feedback,
+              }
+            : item
+        )
+      );
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.report?.reportId === reportId
+            ? {
+                ...turn,
+                report: {
+                  ...turn.report,
+                  userFeedback:
+                    turn.report.userFeedback === feedback ? undefined : feedback,
+                },
+              }
+            : turn
+        )
+      );
+    },
+    []
+  );
 
   const handleCopyTurn = useCallback(async (turnId: string, text: string) => {
     try {
@@ -1007,6 +1033,44 @@ export default function App() {
     }
   };
 
+  const handleTrySamplePhoto = async () => {
+    if (isBusy) return;
+    const sample = SAMPLE_EVIDENCE_ITEMS.find((item) => item.modality === 'image' && item.assetUrl);
+    if (!sample || !sample.assetUrl) return;
+    setStagingError(null);
+    setLoadingSampleId(sample.id);
+    try {
+      const prepared = await prepareAssetUrlEvidence(
+        sample.assetUrl,
+        sample.fileName,
+        sample.mimeType,
+        sample.modality
+      );
+      const userTurn: ConversationTurn = {
+        id: `user-sample-${Date.now()}`,
+        role: 'user',
+        timestamp: new Date().toISOString(),
+        instructions: `Analyze sample: ${sample.label}`,
+        evidencePreview: {
+          fileName: prepared.telemetry.fileName,
+          modality: prepared.telemetry.modality,
+          previewUrl: prepared.previewUrl,
+          fileSizeBytes: prepared.telemetry.fileSizeBytes,
+        },
+      };
+      setStagedFiles([]);
+      setTurns((prev) => [...prev, userTurn]);
+      setActiveTab('analyze');
+      await executeSingleScan(prepared, '');
+    } catch (err) {
+      setStagingError(
+        err instanceof Error ? err.message : 'Unable to load sample photo.'
+      );
+    } finally {
+      setLoadingSampleId(null);
+    }
+  };
+
   const fetchAndScanRemoteUrl = async (
     url: string,
     remainingInstructions: string,
@@ -1326,7 +1390,6 @@ export default function App() {
     samples: 'Sample Lab',
     history: 'Scan History',
     viva: brand.guideNavLabel,
-    owner: 'Owner Details',
   };
 
   return (
@@ -1361,7 +1424,6 @@ export default function App() {
           onCloseMobile={handleCloseMobileSidebar}
           onToggleDesktop={handleToggleDesktopSidebar}
           isSchoolMode={isSchoolMode}
-          isOwnerMode={isOwnerMode}
         />
 
         <div className="relative z-10 flex min-w-0 min-h-0 flex-1 flex-col">
@@ -1416,25 +1478,6 @@ export default function App() {
                 >
                   {brand.badgeLabel}
                 </span>
-              )}
-
-              {isOwnerMode && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('owner')}
-                  data-testid="owner-details-header-btn"
-                  aria-label="Owner Details"
-                  title="Owner Details"
-                  aria-current={activeTab === 'owner' ? 'page' : undefined}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 sm:px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    activeTab === 'owner'
-                      ? 'border-[#FF6B2B]/60 bg-[#FF6B2B]/16 text-white'
-                      : 'border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:border-[#FF6B2B]/40 hover:text-white'
-                  }`}
-                >
-                  <User className="h-3.5 w-3.5 text-[#FF8A4C]" aria-hidden="true" />
-                  <span className="hidden sm:inline">Owner Details</span>
-                </button>
               )}
 
               <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-1.5 py-1 sm:px-2">
@@ -1595,6 +1638,18 @@ export default function App() {
                         )}
 
                         <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy || Boolean(loadingSampleId)}
+                            onClick={() => void handleTrySamplePhoto()}
+                            data-testid="try-sample-photo-btn"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#FF6B2B]/45 bg-[#FF6B2B]/12 px-3 py-1.5 text-xs font-semibold text-[#FFB088] hover:bg-[#FF6B2B]/22 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-[#FF8A4C]" aria-hidden="true" />
+                            <span>
+                              {loadingSampleId ? 'Loading sample...' : 'Try a Sample Photo'}
+                            </span>
+                          </button>
                           {HOME_STARTER_PROMPTS.map((starter) => (
                             <button
                               key={starter}
@@ -1660,6 +1715,7 @@ export default function App() {
                             onFollowUpChip={handleFollowUpChip}
                             onUpgradeToDeepfakeScan={handleUpgradeToDeepfakeScan}
                             onRetryErrorTurn={handleRetryActiveError}
+                            onReportFeedback={handleReportFeedback}
                           />
                         ))}
 
@@ -1742,10 +1798,6 @@ export default function App() {
 
               {activeTab === 'viva' && (
                 <VivaGuideTab key="viva-tab" isSchoolMode={isSchoolMode} />
-              )}
-
-              {activeTab === 'owner' && isOwnerMode && (
-                <OwnerDetailsTab key="owner-tab" />
               )}
           </main>
         </div>

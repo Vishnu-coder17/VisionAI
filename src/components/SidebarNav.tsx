@@ -11,7 +11,6 @@ import {
   ScanSearch,
   Search,
   Trash2,
-  User,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ForensicReport, WorkspaceTab } from '../types/forensics';
@@ -34,7 +33,6 @@ interface SidebarNavProps {
   onCloseMobile: () => void;
   onToggleDesktop: () => void;
   isSchoolMode?: boolean;
-  isOwnerMode?: boolean;
 }
 
 const BASE_NAV_ITEMS: Array<{
@@ -63,17 +61,11 @@ export const SidebarNav = memo(function SidebarNav({
   onCloseMobile,
   onToggleDesktop,
   isSchoolMode = false,
-  isOwnerMode = false,
 }: SidebarNavProps) {
   const brand = getBrandMeta(isSchoolMode);
-  const navItems = [
-    ...BASE_NAV_ITEMS.map((item) =>
-      item.id === 'viva' ? { ...item, label: brand.guideNavLabel } : item
-    ),
-    ...(isOwnerMode
-      ? [{ id: 'owner' as WorkspaceTab, label: 'Owner Details', Icon: User }]
-      : []),
-  ];
+  const navItems = BASE_NAV_ITEMS.map((item) =>
+    item.id === 'viva' ? { ...item, label: brand.guideNavLabel } : item
+  );
   const [recentView, setRecentView] = useState<'active' | 'archived'>('active');
   const [searchQuery, setSearchQuery] = useState('');
 

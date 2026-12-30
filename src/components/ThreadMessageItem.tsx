@@ -24,6 +24,10 @@ interface ThreadMessageItemProps {
   onFollowUpChip: (question: string, sourceReport?: ForensicReport) => void;
   onUpgradeToDeepfakeScan: () => void;
   onRetryErrorTurn: () => void;
+  onReportFeedback?: (
+    reportId: string,
+    feedback: 'accurate' | 'actually_real' | 'actually_ai'
+  ) => void;
 }
 
 export const ThreadMessageItem = memo(function ThreadMessageItem({
@@ -36,6 +40,7 @@ export const ThreadMessageItem = memo(function ThreadMessageItem({
   onFollowUpChip,
   onUpgradeToDeepfakeScan,
   onRetryErrorTurn,
+  onReportFeedback,
 }: ThreadMessageItemProps) {
   const handleSelectFollowUp = useCallback(
     (question: string) => onFollowUpChip(question, turn.report),
@@ -144,6 +149,7 @@ export const ThreadMessageItem = memo(function ThreadMessageItem({
             visuals={turn.reportVisuals}
             onPrintReport={onPrintReport}
             onSelectFollowUp={handleSelectFollowUp}
+            onReportFeedback={onReportFeedback}
           />
         )}
 

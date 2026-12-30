@@ -19,6 +19,8 @@ import {
   Share2,
   ShieldAlert,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -38,6 +40,7 @@ import { downloadTextFile } from '../utils/mediaClient';
 import { playSubtleClick } from '../utils/soundFx';
 import { shareOrDownloadVerdictCard } from '../utils/verdictCard';
 import { HotspotImageViewer } from './HotspotImageViewer';
+import { MetricExplainer } from './MetricExplainer';
 import { VerdictGauge } from './VerdictGauge';
 import { VisualProofPanel } from './VisualProofPanel';
 
@@ -55,6 +58,10 @@ interface ForensicBreakdownProps {
   };
   onPrintReport?: (report: ForensicReport, previewUrl?: string) => void;
   onSelectFollowUp?: (question: string) => void;
+  onReportFeedback?: (
+    reportId: string,
+    feedback: 'accurate' | 'actually_real' | 'actually_ai'
+  ) => void;
 }
 
 type DetailTab = 'overview' | 'visual' | 'details';
@@ -64,6 +71,7 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
   visuals,
   onPrintReport,
   onSelectFollowUp,
+  onReportFeedback,
 }: ForensicBreakdownProps) {
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [visitedTabs, setVisitedTabs] = useState<Record<DetailTab, boolean>>({
@@ -303,10 +311,17 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
         >
             {/* Everyday Plain-English TL;DR */}
             <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
-              <div className="text-[11px] font-semibold text-[#FF8A4C]">
-                In Simple Terms
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-semibold text-[#FF8A4C]">
+                  In Simple Terms
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <MetricExplainer metricId="ela" align="right" />
+                  <MetricExplainer metricId="noiseprint" align="right" />
+                  <MetricExplainer metricId="fft" align="right" />
+                </div>
               </div>
-              <p className="mt-1 text-sm leading-relaxed text-zinc-200">
+              <p className="mt-1.5 text-sm leading-relaxed text-zinc-200">
                 {analysis.tldrSummary || analysis.verdictSummary}
               </p>
             </div>
@@ -459,7 +474,10 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
         >
             <div className="flex flex-wrap gap-6 border-b border-white/[0.06] pb-3.5">
               <div>
-                <div className="text-[11px] text-zinc-400">Layer 1A · DSP / FFT</div>
+                <div className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                  <span>Layer 1A · DSP / FFT</span>
+                  <MetricExplainer metricId="layer1a" compact />
+                </div>
                 <div className="mt-0.5 font-mono text-lg font-bold text-white">
                   {analysis.layers.localSignalScore !== null
                     ? `${analysis.layers.localSignalScore}%`
@@ -478,7 +496,10 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
 
               {typeof analysis.layers.localNeuralScore === 'number' && (
                 <div>
-                  <div className="text-[11px] text-zinc-400">Layer 1B · ONNX ViT</div>
+                  <div className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                    <span>Layer 1B · ONNX ViT</span>
+                    <MetricExplainer metricId="layer1b" compact />
+                  </div>
                   <div className="mt-0.5 font-mono text-lg font-bold text-[#FF479E]">
                     {analysis.layers.localNeuralScore}%
                   </div>
@@ -489,7 +510,10 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
               )}
 
               <div>
-                <div className="text-[11px] text-zinc-400">Layer 2 · High-Res Examiner</div>
+                <div className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                  <span>Layer 2 · High-Res Examiner</span>
+                  <MetricExplainer metricId="layer2" compact />
+                </div>
                 <div className="mt-0.5 font-mono text-lg font-bold text-[#FF8A4C]">
                   {analysis.layers.primaryExaminerScore}%
                 </div>
@@ -497,7 +521,10 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
               </div>
 
               <div>
-                <div className="text-[11px] text-zinc-400">Layer 3 · Defense Audit</div>
+                <div className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                  <span>Layer 3 · Defense Audit</span>
+                  <MetricExplainer metricId="layer3" compact />
+                </div>
                 <div className="mt-0.5 font-mono text-lg font-bold text-sky-400">
                   {analysis.layers.adversarialCrossCheckScore}%
                 </div>
@@ -599,6 +626,63 @@ export const ForensicBreakdown = memo(function ForensicBreakdown({
               </div>
             )}
         </motion.div>
+      )}
+
+      {/* Calibration Feedback Strip */}
+      {onReportFeedback && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+          <span className="text-[11px] text-zinc-500">
+            How accurate was this scan?
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {
+                  id: 'accurate' as const,
+                  label: 'Looks Right',
+                  Icon: ThumbsUp,
+                  activeClass:
+                    'border-emerald-400/55 bg-emerald-500/15 text-emerald-200',
+                },
+                {
+                  id: 'actually_real' as const,
+                  label: 'Actually Real',
+                  Icon: CheckCircle2,
+                  activeClass: 'border-sky-400/55 bg-sky-500/15 text-sky-200',
+                },
+                {
+                  id: 'actually_ai' as const,
+                  label: 'Actually AI',
+                  Icon: ThumbsDown,
+                  activeClass:
+                    'border-[#FF2E93]/55 bg-[#FF2E93]/15 text-[#FF99C8]',
+                },
+              ]
+            ).map(({ id, label, Icon, activeClass }) => {
+              const isSelected = report.userFeedback === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`feedback-btn-${id}`}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    playSubtleClick();
+                    onReportFeedback(report.reportId, id);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    isSelected
+                      ? activeClass
+                      : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:border-white/[0.18] hover:text-zinc-200'
+                  }`}
+                >
+                  <Icon className="h-3 w-3" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* Clickable Smart Follow-Up Chips */}
